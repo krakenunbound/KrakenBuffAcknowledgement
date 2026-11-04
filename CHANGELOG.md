@@ -1,3 +1,10 @@
+# 2.4.0 — Official Forever launch
+
+- Retarget the official World of Warcraft: Forever launch client (build 1.60.1.70790, product `wowf`). Interface 16001 and `AllowLoadGameType: camelot` are unchanged and match the other Forever addons loading on the live client.
+- Promote the 2.3.19 diagnostic build (the full-name fix and the `/kba diagnose` snapshot window) to the release version. Detection, RP text and timing behavior are unchanged from 2.3.19.
+- Installed to `_forever_\Interface\AddOns`. Live in-game verification on the launch build is still pending.
+- Known gap carried forward: a new buff that only shows up as an update to an existing aura, and can't be found any other way, is still ignored (see LIVE-INVESTIGATION.md).
+
 # 2.3.18 — Zoning, RP and typing timing
 
 - Carry prior buff-pool history across zone transfers, including delayed aura restoration and changed instance IDs. Readable aura application age also suppresses old restoration after loading. Restoration suppression is bounded by the old aura expiration when readable, otherwise 180 seconds; genuinely fresh buffs after that bound can be thanked.

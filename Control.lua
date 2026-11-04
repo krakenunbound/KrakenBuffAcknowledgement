@@ -50,7 +50,7 @@ local function Record(message)
 end
 
 function Addon.Control.GetDiagnosticReport()
-    local lines = {"Kraken Buff Acknowledgement 2.3.19 - diagnostic snapshot"}
+    local lines = {"Kraken Buff Acknowledgement 2.4.0 - diagnostic snapshot"}
     local function Add(line) lines[#lines + 1] = line end
     Add("Enabled: " .. tostring(DB_BuffResponder.enabled) .. "; baseline settling: " .. tostring(suppressReplies))
     Add("Typing: " .. tostring(DB_BuffResponder.typingMode) .. "; fixed delay: " .. tostring(DB_BuffResponder.replyDelay) .. "; cooldown: " .. tostring(DB_BuffResponder.cooldownDelay))
