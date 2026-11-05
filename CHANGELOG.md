@@ -1,3 +1,16 @@
+# 2.4.2 — Recasts of a buff you already have are thanked
+
+- Fix: if a buff was already on you at login/reload (and so marked "handled"), a new cast of that same buff by another player was suppressed as "existing handled gift" and never thanked. A newly added aura instance outside the 60-second post-loading window, applied within the last 10 seconds, now counts as a new gift. Aura refreshes/updates still never trigger a thank-you, the per-player cooldown still applies, and buffs restored after a reload or zone change are still suppressed.
+- Replay harness extended with the live case (MotW up at login, then recast by another druid) plus same-caster recast inside cooldown, plain refresh, reload restoration and a later recast by a different druid: 14/14 pass; without this fix the recast case fails.
+
+# 2.4.1 — Late-readable buffs are thanked
+
+- Fix: a buff that landed while auras were secret (e.g. Power Word: Fortitude cast on you during combat) was misclassified as "zone-restored" once it became readable, because it was already more than 5 seconds old, and was silently skipped. The old-aura check now only applies within 60 seconds of a login, reload or zone change; buffs found later are thanked.
+- When combat ends, run a full detection scan (previously only a caster lookup), so buffs received in combat are noticed right away instead of on the next aura change.
+- When the caster still can't be identified after retrying, say so in chat instead of failing silently.
+- Save the last `/kba diagnose` report to SavedVariables (`DB_BuffResponder.lastDiagnostic`) on logout/reload, so it survives a reload.
+- Verified with a mock-client replay (Lua 5.5 via lupa) of the live incident: MotW readable, then Fortitude secret during combat and readable ~90s later. Before: Fortitude never thanked. After: thanked once, no duplicates; zone-restored and post-reload old buffs still suppressed. Live in-game verification pending.
+
 # 2.4.0 — Official Forever launch
 
 - Retarget the official World of Warcraft: Forever launch client (build 1.60.1.70790, product `wowf`). Interface 16001 and `AllowLoadGameType: camelot` are unchanged and match the other Forever addons loading on the live client.

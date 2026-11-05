@@ -38,6 +38,7 @@ local resolveTicker
 local restorePools = {}
 local poolExpiry = {}
 local lastAutomaticAttempt = -math.huge
+local lastWorldEntryAt = -math.huge
 local lookupExpired = {}
 local pendingEcho = {}
 local sendCounts = { attempts = 0, errors = 0, echoes = 0, unknown = 0 }
@@ -50,7 +51,7 @@ local function Record(message)
 end
 
 function Addon.Control.GetDiagnosticReport()
-    local lines = {"Kraken Buff Acknowledgement 2.4.0 - diagnostic snapshot"}
+    local lines = {"Kraken Buff Acknowledgement 2.4.2 - diagnostic snapshot"}
     local function Add(line) lines[#lines + 1] = line end
     Add("Enabled: " .. tostring(DB_BuffResponder.enabled) .. "; baseline settling: " .. tostring(suppressReplies))
     Add("Typing: " .. tostring(DB_BuffResponder.typingMode) .. "; fixed delay: " .. tostring(DB_BuffResponder.replyDelay) .. "; cooldown: " .. tostring(DB_BuffResponder.cooldownDelay))
@@ -1061,7 +1062,7 @@ ThankFromCastOrAura = function(spellId, spellName, data)
     if knownKey and (lookupExpired[knownKey] or (pending and GetTime() >= pending.expires)) then
         pendingSources[knownKey] = nil
         lookupExpired[knownKey] = true
-        Record("Caster lookup expired; no reply sent.")
+        Note("Couldn't identify who cast " .. tostring(spellName or spellId) .. "; no thank-you sent.")
         return
     end
     local sourceGUID, sourceName, isPlayer, identityRestricted
@@ -1110,11 +1111,34 @@ ThankFromCastOrAura = function(spellId, spellName, data)
     end
 end
 
+-- An old aura only means "restored by zoning/loading" shortly after a world entry.
+-- Outside that window an old, newly readable aura is a real gift that was secret
+-- (e.g. applied in combat) when it landed, so it must still be thanked.
+local RESTORE_WINDOW = 60
+local function InRestoreWindow()
+    return GetTime() - lastWorldEntryAt <= RESTORE_WINDOW
+end
+
 local function RestoredAura(data)
+    if not InRestoreWindow() then return false end
     if not data or IsSecret(data) then return false end
     local duration, expires = data.duration, data.expirationTime
     if not Usable(duration) or not Usable(expires) or type(duration) ~= "number" or type(expires) ~= "number" or duration <= 0 then return false end
     return GetTime() - (expires - duration) > 5
+end
+
+-- A newly added aura instance outside the loading window is a new cast, even when
+-- the same buff was already up (and already handled) from before: the new caster
+-- deserves thanks. Readable timing must say it was applied within the last 10s.
+local FRESH_CAST_AGE = 10
+local function FreshCast(data)
+    if suppressReplies or InRestoreWindow() then return false end
+    if not data or IsSecret(data) then return false end
+    local duration, expires = data.duration, data.expirationTime
+    if not Usable(duration) or not Usable(expires) or type(duration) ~= "number" or type(expires) ~= "number" or duration <= 0 then
+        return true -- no readable timing: a brand-new instance ID is the evidence
+    end
+    return GetTime() - (expires - duration) <= FRESH_CAST_AGE
 end
 
 local function CollectPoolsUp()
@@ -1148,6 +1172,7 @@ local function CollectPoolsUp()
 end
 
 function Addon.Control.SnapshotExistingAuras()
+    lastWorldEntryAt = GetTime()
     local poolsUp = CollectPoolsUp()
     for poolKey, info in pairs(poolsUp) do
         restorePools[poolKey] = nil
@@ -1284,6 +1309,11 @@ function Addon.Control.HandleUnitAura(updateInfo)
                     if key and not IsSecret(harmful) and not harmful and (not instance or not observedInstances[instance]) then
                         if instance then observedInstances[instance] = true end
                         local alreadyHandled = presentPools[key] and thankedPools[key]
+                        if alreadyHandled and not RestorePoolActive(key) and FreshCast(data) then
+                            alreadyHandled = false
+                            Count("fresh recast of active buff")
+                            Record("New cast of an already-active buff: " .. tostring(name or sid))
+                        end
                         if alreadyHandled then Count("existing handled gift suppressed") end
                         if suppressReplies then Count("baseline gift suppressed") end
                         if RestorePoolActive(key) or RestoredAura(data) then Count("restored or old aura suppressed") end

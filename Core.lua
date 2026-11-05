@@ -145,9 +145,13 @@ local function OnEvent(self, event, ...)
         local unit = ...
         Addon.Control.HandleNameplate(unit)
     elseif event == "PLAYER_REGEN_ENABLED" then
-        Addon.Control.ScanPlayerAuras("resolve")
+        -- Buffs that landed while auras were secret (combat) become readable now: detect them.
+        if inWorld then Addon.Control.ScanPlayerAuras() end
     elseif event == "PLAYER_LOGOUT" then
         Addon.Control.RestoreFriendlyPlates()
+        -- Keep the last session's diagnostics readable from SavedVariables after a reload/logout.
+        local ok, report = pcall(Addon.Control.GetDiagnosticReport)
+        if ok and type(report) == "string" then DB_BuffResponder.lastDiagnostic = report end
     end
 end
 
