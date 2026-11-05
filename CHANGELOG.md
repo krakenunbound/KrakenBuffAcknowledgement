@@ -1,3 +1,12 @@
+# 2.4.3 — Caster lookups never give up while the buff is on you
+
+- Remove the 180-second caster-lookup cap. A lookup now lasts as long as the buff itself (its readable expiry, otherwise up to an hour), so a caster hidden through a long fight is thanked as soon as the game reveals them. After the first 20 seconds the lookup backs off to every 2 seconds.
+- Every retry re-reads the live aura instead of a stale copy, and a caster GUID read once is remembered and kept authoritative.
+- Name a caster GUID from every exact-GUID source: `UnitNameFromGUID`, `GetPlayerInfoByGUID`, a cache of every player seen on a target/mouseover/nameplate/group frame, and a live scan of nearby units. None of these guess; nearby-player and recent-cast heuristics are still never used to pick a recipient.
+- Retry open lookups immediately when combat ends, when the target or mouseover changes, when a nameplate appears and when the group changes.
+- NPC buffs are recognised as having nobody to thank, instead of holding a lookup open.
+- Replay harness: 21/21 (adds a 5-minute hidden caster, GetPlayerInfoByGUID naming, naming from an earlier sighting, naming after targeting 100s later, and an NPC buff). The committed 2.4.2 fails the four identification cases.
+
 # 2.4.2 — Recasts of a buff you already have are thanked
 
 - Fix: if a buff was already on you at login/reload (and so marked "handled"), a new cast of that same buff by another player was suppressed as "existing handled gift" and never thanked. A newly added aura instance outside the 60-second post-loading window, applied within the last 10 seconds, now counts as a new gift. Aura refreshes/updates still never trigger a thank-you, the per-player cooldown still applies, and buffs restored after a reload or zone change are still suppressed.

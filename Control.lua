@@ -39,6 +39,8 @@ local restorePools = {}
 local poolExpiry = {}
 local lastAutomaticAttempt = -math.huge
 local lastWorldEntryAt = -math.huge
+local knownNames = {}       -- player GUID -> full name, learned from any readable unit
+local lastSlowResolve = -math.huge
 local lookupExpired = {}
 local pendingEcho = {}
 local sendCounts = { attempts = 0, errors = 0, echoes = 0, unknown = 0 }
@@ -51,7 +53,7 @@ local function Record(message)
 end
 
 function Addon.Control.GetDiagnosticReport()
-    local lines = {"Kraken Buff Acknowledgement 2.4.2 - diagnostic snapshot"}
+    local lines = {"Kraken Buff Acknowledgement 2.4.3 - diagnostic snapshot"}
     local function Add(line) lines[#lines + 1] = line end
     Add("Enabled: " .. tostring(DB_BuffResponder.enabled) .. "; baseline settling: " .. tostring(suppressReplies))
     Add("Typing: " .. tostring(DB_BuffResponder.typingMode) .. "; fixed delay: " .. tostring(DB_BuffResponder.replyDelay) .. "; cooldown: " .. tostring(DB_BuffResponder.cooldownDelay))
@@ -662,6 +664,9 @@ local function UnitPlayerName(unit)
     local guid = PublicString(UnitGUID(unit))
     if guid and not IsPlayerGuid(guid) then return nil, guid, false end
     local isPlayer = SafeUnitIsPlayer(unit) or IsPlayerGuid(guid)
+    -- Every readable player we ever see teaches us their GUID -> name, so a caster
+    -- whose GUID is readable can still be named after they walk away.
+    if name and guid then knownNames[guid] = name end
     return name, guid, isPlayer and true or false
 end
 
@@ -796,6 +801,34 @@ local function CasterFromTooltip(spellId, spellName)
     return nil
 end
 
+-- Name a player GUID from every authoritative source the client offers. All of
+-- these are keyed by the exact GUID, so none of them is a guess.
+local function NameForGUID(guid)
+    guid = PublicString(guid)
+    if not guid or not IsPlayerGuid(guid) then return nil end
+    if type(UnitNameFromGUID) == "function" then
+        local ok, first, second = pcall(UnitNameFromGUID, guid)
+        if ok then
+            local name = SpacedName(first, second)
+            if name then return name, "UnitNameFromGUID" end
+        end
+    end
+    if type(GetPlayerInfoByGUID) == "function" then
+        local ok, _, _, _, _, _, first, realm = pcall(GetPlayerInfoByGUID, guid)
+        if ok then
+            local name = SpacedName(first, realm)
+            if name then return name, "GetPlayerInfoByGUID" end
+        end
+    end
+    if knownNames[guid] then return knownNames[guid], "earlier sighting" end
+    local found
+    EachNearbyPlayer(function(_, name, unitGuid)
+        if unitGuid == guid then found = name end
+    end)
+    if found then return found, "nearby unit" end
+    return nil
+end
+
 local function SourceFromAura(data)
     if IsSecret(data) or type(data) ~= "table" then
         return nil
@@ -830,6 +863,13 @@ local function SourceFromAura(data)
                     if #nameObservations > 8 then table.remove(nameObservations,1) end
                 end
                 sourceName = SpacedName(first, second)
+            end
+            if not sourceName then
+                local name, how = NameForGUID(guid)
+                if name then
+                    sourceName = name
+                    Count("caster named via " .. how)
+                end
             end
             if sourceName then Count("direct caster resolved"); Record("Caster resolved directly by aura GUID.")
             else Count("caster name unresolved") end
@@ -1014,7 +1054,7 @@ local function HasUnresolvedCaster()
         if now >= pending.expires then
             pendingSources[key] = nil
             lookupExpired[key] = true
-            Record("Caster lookup expired; no reply sent.")
+            Note("The " .. tostring(pending.spellName or key) .. " buff ended before the game revealed its caster; no thank-you sent.")
         else return true end
     end
     for poolKey in pairs(presentPools) do
@@ -1035,6 +1075,13 @@ local function EnsureResolveTicker()
             resolveTicker = nil
             return
         end
+        -- Fast for the first 20s of a lookup, then every 2s for as long as the buff lasts.
+        local now, fast = GetTime(), false
+        for _, pending in pairs(pendingSources) do
+            if now - (pending.started or now) < 20 then fast = true end
+        end
+        if not fast and now - lastSlowResolve < 2 then return end
+        lastSlowResolve = now
         NoteNearbyTargeting()
         for i = 1, #recentCasts do
             ResolveCastIdentity(recentCasts[i])
@@ -1059,37 +1106,55 @@ local ThankFromCastOrAura
 ThankFromCastOrAura = function(spellId, spellName, data)
     local knownKey = GiftKey(spellId, spellName)
     local pending = knownKey and pendingSources[knownKey]
-    if knownKey and (lookupExpired[knownKey] or (pending and GetTime() >= pending.expires)) then
+    if pending and GetTime() >= pending.expires then
         pendingSources[knownKey] = nil
         lookupExpired[knownKey] = true
-        Note("Couldn't identify who cast " .. tostring(spellName or spellId) .. "; no thank-you sent.")
+        Note("The " .. tostring(spellName or spellId) .. " buff ended before the game revealed its caster; no thank-you sent.")
         return
     end
-    local sourceGUID, sourceName, isPlayer, identityRestricted
-    if data then
-        local guid, name, playerFlag, sid, sname, denied = SourceFromAura(data)
-        identityRestricted = denied
+    if knownKey and lookupExpired[knownKey] then return end
+    local sourceGUID, sourceName, isPlayer, npcCaster
+    local function Absorb(auraData)
+        local guid, name, playerFlag, sid, sname, denied = SourceFromAura(auraData)
+        if denied and PublicString(guid) and not IsPlayerGuid(guid) then npcCaster = true end
         sourceGUID = guid or sourceGUID
         sourceName = name or sourceName
         isPlayer = playerFlag or isPlayer
         spellId = sid or spellId
         spellName = sname or spellName
     end
-    if not sourceName and not identityRestricted then
+    if data then Absorb(data) end
+    -- Always re-read the live aura: the stored copy may predate combat ending or a recast.
+    if not sourceName and not npcCaster then
         local _, fresh = AuraPresent(spellId, spellName)
         if fresh then
-            sourceGUID, sourceName, isPlayer = SourceFromAura(fresh)
+            Absorb(fresh)
+            if pending then pending.data = fresh end
         end
+    end
+    -- A caster GUID read earlier stays authoritative; keep trying to name it.
+    if pending and PublicString(sourceGUID) and IsPlayerGuid(sourceGUID) then pending.casterGUID = sourceGUID end
+    if not sourceName and pending and pending.casterGUID then
+        local name = NameForGUID(pending.casterGUID)
+        if name then sourceGUID, sourceName, isPlayer = pending.casterGUID, name, true end
     end
     -- Targeting and recent casts are diagnostics only; never guess a recipient.
     local key = GiftKey(spellId, spellName)
+    if npcCaster and not sourceName then
+        if key then pendingSources[key] = nil; thankedPools[key] = true end
+        Record("Buff came from an NPC; nobody to thank: " .. tostring(spellName or spellId))
+        return
+    end
     if sourceName then
         if key then pendingSources[key] = nil; lookupExpired[key] = nil end
         ConsiderBuff(sourceGUID, sourceName, isPlayer, spellId, spellName)
     else
         if key and not lookupExpired[key] and not pendingSources[key] then
-            -- Keep looking for as long as the buff lasts. Never ask the player to thank by hand.
-            local pending = { spellId = spellId, spellName = spellName, data = data, casterGUID = sourceGUID, expires = GetTime() + 180, noticed = false }
+            -- Keep looking for as long as the buff is on the player (combat can hide the
+            -- caster for minutes). Bounded by the aura's own expiry when readable.
+            local expiresAt = data and not IsSecret(data) and data.expirationTime
+            local lifetime = (Usable(expiresAt) and type(expiresAt) == "number" and expiresAt > GetTime()) and (expiresAt + 2) or (GetTime() + 3600)
+            local pending = { spellId = spellId, spellName = spellName, data = data, casterGUID = sourceGUID, expires = lifetime, started = GetTime(), noticed = false }
             pendingSources[key] = pending
             EnsureResolveTicker()
             local gen = sendGen
@@ -1347,10 +1412,23 @@ function Addon.Control.HandleNameplate(unit)
         end
         NoteNearbyTargeting()
         Addon.Control.ScanPlayerAuras("resolve")
+        Addon.Control.ResolvePending()
     end
     resolve()
     C_Timer.After(0.15, resolve)
     C_Timer.After(0.5, resolve)
+end
+
+-- Something changed that may make a hidden caster readable (combat ended, a new
+-- target/mouseover/nameplate/group member). Retry every open lookup right now.
+function Addon.Control.ResolvePending()
+    if not DB_BuffResponder.enabled or suppressReplies or next(pendingSources) == nil then return end
+    NoteNearbyTargeting()
+    local open = {}
+    for _, pending in pairs(pendingSources) do open[#open + 1] = pending end
+    for _, pending in ipairs(open) do
+        ThankFromCastOrAura(pending.spellId, pending.spellName, pending.data)
+    end
 end
 
 function Addon.Control.HandleSpellCast(unit, spellId)

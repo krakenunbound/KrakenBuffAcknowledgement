@@ -8,7 +8,7 @@ end
 local function ShowHelp()
     print("|cFF00FF00Kraken Buff Acknowledgement Commands:|r")
     print("----------------------------------------------------")
-    print("Kraken Buff Acknowledgement 2.4.2 (Forever) - Responds to meaningful player buffs")
+    print("Kraken Buff Acknowledgement 2.4.3 (Forever) - Responds to meaningful player buffs")
     print("----------------------------------------------------")
     print("  /kba - Show this help")
     print("  /kba options - Typing delay, random range, reply gap and cooldown")

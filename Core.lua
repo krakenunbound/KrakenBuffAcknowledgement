@@ -146,7 +146,14 @@ local function OnEvent(self, event, ...)
         Addon.Control.HandleNameplate(unit)
     elseif event == "PLAYER_REGEN_ENABLED" then
         -- Buffs that landed while auras were secret (combat) become readable now: detect them.
-        if inWorld then Addon.Control.ScanPlayerAuras() end
+        if inWorld then
+            Addon.Control.ScanPlayerAuras()
+            Addon.Control.ResolvePending()
+            -- Some clients lift aura restrictions a moment after the event.
+            C_Timer.After(1, function() if inWorld then Addon.Control.ResolvePending() end end)
+        end
+    elseif event == "PLAYER_TARGET_CHANGED" or event == "UPDATE_MOUSEOVER_UNIT" or event == "GROUP_ROSTER_UPDATE" then
+        if inWorld then Addon.Control.ResolvePending() end
     elseif event == "PLAYER_LOGOUT" then
         Addon.Control.RestoreFriendlyPlates()
         -- Keep the last session's diagnostics readable from SavedVariables after a reload/logout.
@@ -161,6 +168,9 @@ frame:RegisterEvent("PLAYER_LEAVING_WORLD")
 frame:RegisterEvent("CHAT_MSG_WHISPER_INFORM")
 frame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+frame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("CHAT_MSG_SYSTEM")
 frame:RegisterEvent("PLAYER_LOGOUT")

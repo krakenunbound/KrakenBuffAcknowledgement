@@ -4,7 +4,7 @@ Kraken's automatic buff responder for World of Warcraft: Forever. It notices
 supported player buffs and sends the giver a delayed, in-character thank-you
 whisper, with buff-specific response pools and configurable timing/cooldowns.
 
-Current version: **2.4.2**. The included manifests target the official World of Warcraft: Forever launch client (build **1.60.1.70790**, product `wowf`), interface
+Current version: **2.4.3**. The included manifests target the official World of Warcraft: Forever launch client (build **1.60.1.70790**, product `wowf`), interface
 **16001** (`camelot`). Compatibility with other clients/builds is unverified.
 Restricted or unresolved caster identity can prevent a reply; diagnostic API
 attempts/outgoing echoes do not prove that the recipient received a whisper.
