@@ -22,6 +22,9 @@ local DEFAULTS = {
     excludeGroup = false,
     excludeGuild = false,
     watchNearby = true,
+    returnEnabled = true,
+    returnSay = "whisper",
+    returnWindow = 120,
     messageSetVersion = RP_MESSAGE_SET,
     behaviorVersion = 5,
 }
@@ -56,6 +59,14 @@ local function InitializeSettings()
         end
         DB_BuffResponder.behaviorVersion = 5
     end
+    -- 2.5.1: returning a buff whispers them what you gave, instead of a /say line.
+    if DB_BuffResponder.returnVersion ~= 2 then
+        DB_BuffResponder.returnSay = "whisper"
+        DB_BuffResponder.returnVersion = 2
+    end
+    if DB_BuffResponder.returnSay ~= "whisper" and DB_BuffResponder.returnSay ~= "say" then
+        DB_BuffResponder.returnSay = "off"
+    end
     Addon.Timing.Normalize(DB_BuffResponder)
 end
 
@@ -86,6 +97,7 @@ local function OnEvent(self, event, ...)
             InitializeSettings()
             RefreshPlayer()
             Addon.View.Initialize()
+            Addon.Return.Initialize()
             print("|cFF00FF00Kraken Buff Acknowledgement|r loaded. Type /kba for options.")
             Addon.Control.ApplyFriendlyPlates()
             frame:UnregisterEvent("ADDON_LOADED")
@@ -126,6 +138,7 @@ local function OnEvent(self, event, ...)
         graceGen = graceGen + 1
         Addon.Control.BeginZoneTransition()
         Addon.Control.SetSuppressReplies(true)
+        Addon.Return.Clear()
         lastInstanceKey = nil
     elseif event == "CHAT_MSG_WHISPER_INFORM" then
         Addon.Control.HandleWhisperInform(...)

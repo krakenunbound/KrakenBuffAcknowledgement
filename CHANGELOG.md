@@ -1,3 +1,63 @@
+# 2.5.1 — Whisper them what you gave, once it lands
+
+- Returning a buff now **whispers** them a line about the buff you gave, instead of a
+  /say line: "I have placed upon thee the Mark of the Wild, Prime, and nature's
+  protection with it, for a while." There are 60 new KBA lines across the 10 buffs a
+  Forever player can give back, plus Manners' lines about each spell, a trade line
+  when the two buffs differ, and sometimes a farewell in your people's voice ("Stone
+  and steel keep ye."). `/kba return say` brings back the /say line, and
+  `/kba return quiet` turns both off. A saved 2.5.0 "say" setting moves to whisper
+  once.
+- **The whisper goes out only when the buff reached them:**
+  - confirmed when the cast event names them or their buffs show it
+  - "probably" when they were visible, online, alive and in range at the press
+  - otherwise nothing, with a note in chat
+- **Catches a cast that went elsewhere.** When `/target` finds nobody (logged off,
+  out of sight), the game casts at whoever was targeted. KBA now warns "Your
+  Fortitude went to Tess, not Prime" and offers them again. A buff that never
+  appears on them is offered again too.
+- The return whisper waits for a thank-you still being typed to the same person, and
+  for the gap between replies, so "thank you" always comes first.
+- Replay harness: 77/77, adding wrong target, unseen, never landed, offline, probably,
+  thank-you ordering, quiet mode, the settings migration and the new lines.
+
+# 2.5.0 — Buff them back, with far more to say
+
+- **Buff-back button.** When KBA works out who buffed you, a button offers your best
+  buff for them. One click (or a key bound under Options > Keybindings) runs
+  `/target <First Surname>`, `/cast <spell>`, an optional in-character `/say` line,
+  then `/targetlasttarget` (or `/cleartarget` when you had no target), so your own
+  target comes back. Right-click skips. Up to 5 people queue, each for 2 minutes
+  (`/kba return time`). Set up the way Manners verified on Forever: a
+  `SecureActionButtonTemplate` registered for `AnyDown` with `pressAndHoldAction`,
+  since `[@name]` targeting doesn't resolve on this client.
+- Picks the buff by your class and theirs (when known): never the buff they gave you,
+  no Intellect or Divine Spirit for warriors and rogues, no Might or Thorns unless
+  they're a known melee class, and nothing they're already wearing when that's
+  readable. Names are only put in a macro if they're free of control characters,
+  `/`, `;`, `\`, brackets and `|`.
+- The /say line is armed only when they're visible and in range of the spell, and is
+  re-aimed just before each press. A press that casts nothing within 1.5 seconds is
+  offered again with the reason (up to 3 tries). In combat the button is left alone
+  and updates when the fight ends.
+- **More to say.** Whispers now draw on Manners' "In character" lines for your race,
+  class, faction, the buff you received and how often you've traded with this
+  person, alongside KBA's own buff feelings: about 270 whisper lines, up from about
+  125. Lines that say or imply giving something back are kept for the button, which
+  has about 1,080. New KBA lines for the Skyborne, and for Hunters and Rogues, which
+  Manners has none for.
+- Whispers address people by first name in the text ("Thank ye, Prime"), still sent
+  to the full "First Surname".
+- `/kba status` and `/kba diagnose` show the buff-back state and the last macro.
+- Replay harness moved into the repository (`tests/kba_harness.py`): 61/61, adding
+  36 buff-back and voice checks.
+
+# 2.4.4 — Whisper Forever players by their full first + last name
+
+- Forever has regional unique names: `UnitName`/`UnitNameFromGUID` return the character's first name and **surname** (e.g. `Prime`, `Arnold`), not a realm. The addon treated the surname as a realm and whispered `Prime-Arnold`. It now follows Blizzard's own rule (`UnitPopupSharedUtil.GetFullPlayerName` / `NameUtil` on the forever branch): when `RegionalUniqueNamesEnabled()`, join them with `CHARACTERNAME_SURNAME_SEPARATOR` (a space) — `Prime Arnold`. Realm qualification is unchanged on clients without regional unique names.
+- Outgoing-whisper echo matching, and the exclude-group/exclude-guild checks, now compare names case-insensitively with the surname and realm separators treated alike and the player's own realm suffix ignored, so `Prime Arnold`, `Prime-Arnold` and `Prime-Arnold-<realm>` all match. The live 2.4.3 report showed `outgoing echoes: 0; unknown/no echo: 1` for exactly this mismatch.
+- Replay harness: 25/25 (adds whisper target, echo spellings, and an unrelated whisper not being counted). The committed 2.4.3 fails the four name checks.
+
 # 2.4.3 — Caster lookups never give up while the buff is on you
 
 - Remove the 180-second caster-lookup cap. A lookup now lasts as long as the buff itself (its readable expiry, otherwise up to an hour), so a caster hidden through a long fight is thanked as soon as the game reveals them. After the first 20 seconds the lookup backs off to every 2 seconds.

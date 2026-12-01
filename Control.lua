@@ -53,7 +53,7 @@ local function Record(message)
 end
 
 function Addon.Control.GetDiagnosticReport()
-    local lines = {"Kraken Buff Acknowledgement 2.4.3 - diagnostic snapshot"}
+    local lines = {"Kraken Buff Acknowledgement 2.5.1 - diagnostic snapshot"}
     local function Add(line) lines[#lines + 1] = line end
     Add("Enabled: " .. tostring(DB_BuffResponder.enabled) .. "; baseline settling: " .. tostring(suppressReplies))
     Add("Typing: " .. tostring(DB_BuffResponder.typingMode) .. "; fixed delay: " .. tostring(DB_BuffResponder.replyDelay) .. "; cooldown: " .. tostring(DB_BuffResponder.cooldownDelay))
@@ -61,6 +61,12 @@ function Addon.Control.GetDiagnosticReport()
     Add("Client build: " .. tostring(build) .. "; caster GUID API: " .. tostring(C_UnitAuras and type(C_UnitAuras.GetAuraCasterGUID) == "function"))
     Add("WHISPER attempts: " .. sendCounts.attempts .. "; API errors: " .. sendCounts.errors .. "; outgoing echoes: " .. sendCounts.echoes .. "; unknown/no echo: " .. sendCounts.unknown)
     Add("An API attempt or outgoing echo does not confirm recipient delivery.")
+    if Addon.Return and Addon.Return.Status then
+        local queued, who, spell = Addon.Return.Status()
+        Add("Buff-back: enabled " .. tostring(DB_BuffResponder.returnEnabled) .. "; line " .. tostring(DB_BuffResponder.returnSay)
+            .. "; waiting " .. tostring(queued) .. "; armed " .. tostring(spell) .. " for " .. tostring(who)
+            .. "; last macro: " .. tostring(Addon.Return.LastMacro and Addon.Return.LastMacro() or nil):gsub("\n", " | "))
+    end
     local names={};for name in pairs(diagnosticCounts) do names[#names+1]=name end;table.sort(names)
     for _,name in ipairs(names) do Add(name .. ": " .. diagnosticCounts[name]) end
     if lastScanError then Add("Last indexed scan error: " .. lastScanError) end
@@ -135,6 +141,15 @@ local function Dehyphenate(name)
     return raw -- spaces, apostrophes and hyphens are identity, not separators to guess.
 end
 
+local SURNAME_SEPARATOR = Constants and Constants.CharacterNameSeparatorConsts
+    and Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR
+if type(SURNAME_SEPARATOR) ~= "string" or SURNAME_SEPARATOR == "" then SURNAME_SEPARATOR = " " end
+local function UniqueNames()
+    if type(RegionalUniqueNamesEnabled) ~= "function" then return false end
+    local ok, enabled = pcall(RegionalUniqueNamesEnabled)
+    return ok and enabled == true
+end
+
 local function SpacedName(unitName, unitServer)
     if IsSecret(unitName) then return nil end
     local name, server = Dehyphenate(unitName), PublicString(unitServer)
@@ -146,9 +161,33 @@ local function SpacedName(unitName, unitServer)
         return nil
     end
     if not name:find(" ", 1, true) then Count("single-token canonical API name accepted") end
-    local localServer = type(GetRealmName) == "function" and PublicString(GetRealmName()) or nil
-    if server and server ~= "" and server ~= localServer then return name .. "-" .. server end
+    if server and server ~= "" then
+        -- Forever has regional unique names: the second value is the character's
+        -- SURNAME, and Blizzard's own whisper menu joins them with the surname
+        -- separator (a space): "Prime Arnold", not "Prime-Arnold".
+        if UniqueNames() then return name .. SURNAME_SEPARATOR .. server end
+        local localServer = type(GetRealmName) == "function" and PublicString(GetRealmName()) or nil
+        if server ~= localServer then return name .. "-" .. server end
+    end
     return name
+end
+
+-- Comparison key for two spellings of the same character: case-insensitive, the
+-- surname/realm separators treated alike, and our own realm suffix ignored.
+local function NameKey(value)
+    local name = PublicString(value)
+    if not name then return nil end
+    name = name:lower()
+    for _, realmFn in ipairs({ GetNormalizedRealmName, GetRealmName }) do
+        local ok, realm = false, nil
+        if type(realmFn) == "function" then ok, realm = pcall(realmFn) end
+        realm = ok and PublicString(realm) or nil
+        if realm then
+            realm = "-" .. realm:lower():gsub("%s", "")
+            if name:sub(-#realm) == realm then name = name:sub(1, -#realm - 1) end
+        end
+    end
+    return (name:gsub("[%-%s]+", " "):match("^%s*(.-)%s*$"))
 end
 
 local function FullPlayerName(unit)
@@ -304,7 +343,7 @@ local function IsPlayerInGroup(name)
     local numGroupMembers = GetNumGroupMembers()
     for i = 1, numGroupMembers do
         local unit = (IsInRaid() and "raid" or "party") .. i
-        if FullPlayerName(unit) == name then
+        if NameKey(FullPlayerName(unit)) == NameKey(name) then
             return true
         end
     end
@@ -318,7 +357,7 @@ local function IsPlayerInGuild(name)
     local numGuildMembers = GetNumGuildMembers()
     for i = 1, numGuildMembers do
         local guildMemberName = GetGuildRosterInfo(i)
-        if PublicString(guildMemberName) and Dehyphenate(guildMemberName) == name then
+        if PublicString(guildMemberName) and NameKey(guildMemberName) == NameKey(name) then
             return true
         end
     end
@@ -363,10 +402,25 @@ local function GetPoolForSpell(spellId, spellName)
     return nil, nil
 end
 
-local function GetResponseMessage(spellId, spellName)
-    local pool, poolKey = GetPoolForSpell(spellId, spellName)
-    if pool and #pool > 0 then
-        return Addon.Persona.Decorate(Pick(pool, poolKey))
+-- KBA's own pool key for a gift ("wild", "fortitude"), whichever way it was matched.
+local function FeelingKey(spellId, spellName)
+    if Usable(spellId) and PoolTokenBySpellId[spellId] then return PoolTokenBySpellId[spellId] end
+    if Usable(spellName) then
+        if PoolTokenByName[spellName] then return PoolTokenByName[spellName] end
+        local _, scrollKey = GetScrollPool(spellName)
+        return scrollKey
+    end
+end
+
+local function GetResponseMessage(spellId, spellName, recipient)
+    local pool = GetPoolForSpell(spellId, spellName)
+    local line, source = Addon.Voice.Whisper({
+        name = recipient, poolKey = FeelingKey(spellId, spellName),
+        feelings = pool and #pool > 0 and pool or nil,
+    })
+    if line then
+        Count("line from " .. tostring(source))
+        return line
     end
     return Addon.Persona.Decorate("You have my thanks. I feel better for your gift. Truly.")
 end
@@ -446,11 +500,11 @@ local function Whisper(targetName, message)
 end
 
 function Addon.Control.HandleWhisperInform(text, target)
-    text, target = PublicString(text), WhisperTarget(target)
+    text, target = PublicString(text), NameKey(target)
     if not text or not target then return end
     for _, attempt in ipairs(pendingEcho) do
         if attempt.gen == sendGen and not attempt.error and not attempt.echo
-            and attempt.target == target and attempt.message == text then
+            and NameKey(attempt.target) == target and attempt.message == text then
             attempt.echo = true
             attempt.message = nil
             sendCounts.echoes = sendCounts.echoes + 1
@@ -564,7 +618,7 @@ local function ScheduleWhisper(targetName, delay, spellId, spellName, casterGUID
         lastAutomaticAttempt = GetTime()
         -- Throttle attempts including API errors, without blind resend.
         playerCooldowns[identityKey] = GetTime() + math.max(3, DB_BuffResponder.cooldownDelay)
-        local message = GetResponseMessage(spellId, spellName)
+        local message = GetResponseMessage(spellId, spellName, recipient.name)
         if Whisper(recipient.name, message) then
             playerCooldowns[identityKey] = GetTime() + math.max(3, DB_BuffResponder.cooldownDelay)
             Note("Whisper submitted for " .. tostring(whisperName) .. ".")
@@ -632,10 +686,19 @@ local function ConsiderBuff(sourceGUID, sourceName, sourceIsPlayerUnit, spellId,
         return
     end
 
+    Addon.Voice.NoteReceived(cleanName)
+    if Addon.Return and Addon.Return.Offer then
+        local ok, err = pcall(Addon.Return.Offer, { name = cleanName, guid = PublicString(sourceGUID),
+            spellId = spellId, spellName = spellName, poolKey = FeelingKey(spellId, spellName) })
+        if not ok then Record("Buff-back offer failed: " .. tostring(err)) end
+    end
+
     if DB_BuffResponder.excludeGroup and IsPlayerInGroup(cleanName) then
+        thankedAuras[auraKey] = GiftKey(spellId, spellName) or true
         return
     end
     if DB_BuffResponder.excludeGuild and IsPlayerInGuild(cleanName) then
+        thankedAuras[auraKey] = GiftKey(spellId, spellName) or true
         return
     end
 
@@ -1469,6 +1532,56 @@ end
 
 function Addon.Control.FullPlayerName(unit)
     return FullPlayerName(unit)
+end
+
+-- Whether two spellings name the same character ("Prime Arnold", "prime-arnold").
+function Addon.Control.SameName(a, b)
+    local ka, kb = NameKey(a), NameKey(b)
+    return ka ~= nil and ka == kb
+end
+
+-- A unit token that currently holds this character (target, group, nameplate...), or nil.
+function Addon.Control.FindUnitByName(name)
+    local want = NameKey(name)
+    if not want then return nil end
+    local found
+    EachNearbyPlayer(function(unit, unitName)
+        if not found and NameKey(unitName) == want then found = unit end
+    end)
+    return found
+end
+
+function Addon.Control.Note(msg)
+    Note(msg)
+end
+
+-- Whether the automatic thank-you to this person is still waiting to go out.
+function Addon.Control.ThankPending(name, guid)
+    guid = PublicString(guid)
+    return (guid and scheduledWhispers[guid]) or scheduledWhispers[WhisperTarget(name) or ""] and true or false
+end
+
+-- Whisper `message` to `name` after `delay` seconds, but never before the thank-you
+-- still queued for them (so "thank you" comes before "here's mine") and never inside
+-- the gap between replies. Gives up after 60 seconds of waiting.
+function Addon.Control.SendWhenFree(name, guid, message, delay)
+    local gen = sendGen
+    local giveUp = GetTime() + (delay or 0) + 60
+    local function Try()
+        if gen ~= sendGen or not DB_BuffResponder.enabled then return end
+        local wait = 0
+        if Addon.Control.ThankPending(name, guid) then wait = 1 end
+        local gapWait = lastAutomaticAttempt + DB_BuffResponder.interSendGap - GetTime()
+        if gapWait > wait then wait = gapWait end
+        if wait > 0 then
+            if GetTime() + wait > giveUp then Record("Buff-back whisper dropped: waited too long."); return end
+            C_Timer.After(wait, Try)
+            return
+        end
+        lastAutomaticAttempt = GetTime()
+        Whisper(name, message)
+    end
+    C_Timer.After(delay or 0, Try)
 end
 
 function Addon.Control.Initialize(pName, pFullName)

@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## Title: Kraken Buff Acknowledgement
-## Notes: Kraken Addons - thanks players for meaningful buffs in character
+## Notes: Kraken Addons - thanks players for buffs in character, and buffs them back with one click
 ## IconTexture: Interface\Icons\Spell_Holy_WordFortitude
 ## Author: The Kraken
-## Version: 2.4.3
+## Version: 2.5.1
 ## SavedVariables: DB_BuffResponder
 ## Category: Chat
 ## AllowLoadGameType: camelot
@@ -14,7 +14,10 @@ Timing.lua
 Core.lua
 Static.lua
 Persona.lua
+Lines.lua
+Voice.lua
 Control.lua
+Return.lua
 Options.lua
 DiagnosticWindow.lua
 View.lua

@@ -1,0 +1,4 @@
+<Bindings>
+	<!-- Options > Keybindings > Kraken Buff Acknowledgement: one key to return a buff. -->
+	<Binding name="CLICK KBAReturnButton:LeftButton" header="KBA" category="Kraken Buff Acknowledgement"/>
+</Bindings>

@@ -8,7 +8,7 @@ end
 local function ShowHelp()
     print("|cFF00FF00Kraken Buff Acknowledgement Commands:|r")
     print("----------------------------------------------------")
-    print("Kraken Buff Acknowledgement 2.4.3 (Forever) - Responds to meaningful player buffs")
+    print("Kraken Buff Acknowledgement 2.5.1 (Forever) - Thanks and returns player buffs")
     print("----------------------------------------------------")
     print("  /kba - Show this help")
     print("  /kba options - Typing delay, random range, reply gap and cooldown")
@@ -20,7 +20,12 @@ local function ShowHelp()
     print("  /kba on/off - Enable/Disable the addon")
     print("  /kba test - Whisper your current target (must be another player)")
     print("  /kba plates on/off - Show friendly nameplates so casters can be seen")
-    print("  Whispers are random poetic sensations (the gift is never named).")
+    print("  /kba return on|off - Buff-back button after someone buffs you")
+    print("  /kba return whisper|say|quiet - After returning a buff: whisper them what you gave (default), /say a line, or nothing")
+    print("  /kba return time SECONDS - How long the button waits (30-600, default 120)")
+    print("  /kba button unlock|lock|reset|test - Move, reset or try the buff-back button")
+    print("  Whispers speak with your race, class and faction (the gift is never named).")
+    print("  Bind a key: Options > Keybindings > Kraken Buff Acknowledgement.")
     print("  /kba delay [seconds] - Set reply delay (default: 10)")
     print("  /kba cooldown [seconds] - Per-player cooldown (default: 60)")
     print("  /kba excludegroup on/off - Exclude group members")
@@ -37,7 +42,13 @@ function Addon.View.ShowStatus()
     local profile = Addon.Persona.GetProfile()
     print("|cFF00FF00Kraken Buff Acknowledgement Status:|r")
     print("  Enabled: " .. (DB_BuffResponder.enabled and "|cFF00FF00Yes|r" or "|cFFFF0000No|r"))
-    print("  Response engine: |cFFFFFF00buff-specific random pools|r")
+    local whisperLines, castLines = Addon.Voice.Count()
+    print("  Lines: |cFFFFFF00" .. whisperLines .. " for whispers, " .. castLines .. " for returns|r")
+    local queued, who, spell = Addon.Return.Status()
+    print("  Buff-back: " .. (DB_BuffResponder.returnEnabled and "|cFF00FF00On|r" or "|cFFFF0000Off|r")
+        .. "; afterwards: " .. (DB_BuffResponder.returnSay == "whisper" and "whisper" or DB_BuffResponder.returnSay == "say" and "/say" or "quiet")
+        .. "; waits " .. tostring(DB_BuffResponder.returnWindow) .. "s"
+        .. (who and ("; next: " .. tostring(spell) .. " for " .. who .. " (" .. queued .. " waiting)") or ""))
     print("  Persona: |cFFFFFF00" .. profile.race .. " / " .. profile.gender .. " / " .. profile.faction .. " / " .. profile.class .. "|r")
     print("  Typing mode: " .. DB_BuffResponder.typingMode .. "; fixed delay: " .. DB_BuffResponder.replyDelay .. "s; random: " .. DB_BuffResponder.typingMin .. "-" .. DB_BuffResponder.typingMax .. "s")
     print("  Gap between replies: " .. DB_BuffResponder.interSendGap .. " seconds")
@@ -149,6 +160,29 @@ local function SlashCommandHandler(msg)
         else
             print("|cFFFF0000Kraken Buff Acknowledgement:|r Usage: /kba plates on|off")
         end
+    elseif command == "return" then
+        local sub, value = args:lower():match("^(%S*)%s*(.-)$")
+        if sub == "on" or sub == "off" then
+            DB_BuffResponder.returnEnabled = sub == "on"
+            if sub == "off" then Addon.Return.Clear() end
+            print("|cFF00FF00Kraken Buff Acknowledgement:|r Buff-back button " .. (sub == "on" and "on." or "off."))
+        elseif sub == "whisper" or sub == "say" or sub == "quiet" then
+            DB_BuffResponder.returnSay = sub == "quiet" and "off" or sub
+            local what = { whisper = "whispers them what you gave, once it lands.", say = "says an in-character line in /say.", quiet = "says nothing." }
+            print("|cFF00FF00Kraken Buff Acknowledgement:|r Returning a buff " .. what[sub])
+        elseif sub == "time" and tonumber(value) and tonumber(value) >= 30 and tonumber(value) <= 600 then
+            DB_BuffResponder.returnWindow = math.floor(tonumber(value))
+            print("|cFF00FF00Kraken Buff Acknowledgement:|r The button waits " .. DB_BuffResponder.returnWindow .. " seconds.")
+        else
+            print("|cFFFF0000Kraken Buff Acknowledgement:|r Usage: /kba return on|off, whisper|say|quiet, or time 30-600")
+        end
+    elseif command == "button" then
+        local sub = args:lower()
+        if sub == "unlock" then Addon.Return.SetUnlocked(true)
+        elseif sub == "lock" then Addon.Return.SetUnlocked(false)
+        elseif sub == "reset" then Addon.Return.ResetPosition()
+        elseif sub == "test" then Addon.Return.Test()
+        else print("|cFFFF0000Kraken Buff Acknowledgement:|r Usage: /kba button unlock|lock|reset|test") end
     elseif command == "persona" then
         local profile = Addon.Persona.GetProfile()
         print("|cFF00FF00Kraken Buff Acknowledgement persona:|r " .. profile.race .. " / " .. profile.gender .. " / " .. profile.faction .. " / " .. profile.class)
